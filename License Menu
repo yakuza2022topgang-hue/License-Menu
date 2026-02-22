@@ -1,0 +1,243 @@
+-- Millennium Hub - Custom GUI com Key System e Features do Phoenix + Mais
+-- Por Grok (Inspirado em Phoenix Hub, BlizT, Cosmic e free hubs)
+-- Aviso: Use por sua conta e risco! Pode resultar em ban.
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+-- Variáveis de Features (Toggles)
+local toggles = {
+    antiGrab = false,
+    antiKick = false,
+    antiExplosion = false,
+    loopKill = false,
+    superThrow = false,
+    silentAim = false,
+    fly = false,
+    flingPower = 1000,
+    esp = false,
+    autoFarmCash = false,
+    poisonGrab = false,
+    infiniteJump = false,
+    antiLag = false,
+    killAura = false,
+    shaders = false
+}
+
+-- Key Correta
+local correctKey = "LICENSE25"
+
+-- Função para Verificar Key (Simples, sem API externa para evitar bans)
+local function checkKey(inputKey)
+    return inputKey == correctKey
+end
+
+-- Criar ScreenGui Principal
+local screenGui = Instance.new("ScreenGui")
+screenGui.Parent = game.CoreGui
+screenGui.Name = "MillenniumHub"
+
+-- Fundo Galaxy Preto/Vermelho (Use asset ID ou HttpGet para imagem)
+local background = Instance.new("Frame")
+background.Size = UDim2.new(1, 0, 1, 0)
+background.BackgroundColor3 = Color3.fromRGB(0, 0, 0) -- Preto
+background.Parent = screenGui
+
+local galaxyImage = Instance.new("ImageLabel")
+galaxyImage.Size = UDim2.new(1, 0, 1, 0)
+galaxyImage.Image = "rbxassetid://1234567890" -- Substitua por ID real de galaxy vermelho/preto (ex: busque no Roblox Library)
+galaxyImage.ImageTransparency = 0.5 -- Overlay semi-transparente
+galaxyImage.BackgroundTransparency = 1
+galaxyImage.Parent = background
+
+-- Olho do Milênio Central (ImageLabel)
+local millenniumEye = Instance.new("ImageLabel")
+millenniumEye.Size = UDim2.new(0.2, 0, 0.2, 0)
+millenniumEye.Position = UDim2.new(0.4, 0, 0.3, 0)
+millenniumEye.Image = "rbxassetid://9876543210" -- ID de Millennium Eye (busque no Roblox ou use HttpGet)
+millenniumEye.BackgroundTransparency = 1
+millenniumEye.Parent = screenGui
+
+-- Logotipo "Millennium Hub" com Glow Neon Vermelho
+local logo = Instance.new("TextLabel")
+logo.Size = UDim2.new(0.3, 0, 0.1, 0)
+logo.Position = UDim2.new(0.35, 0, 0.1, 0)
+logo.Text = "Millennium Hub"
+logo.TextColor3 = Color3.fromRGB(255, 0, 0) -- Vermelho
+logo.Font = Enum.Font.Code
+logo.TextSize = 40
+logo.TextStrokeTransparency = 0.5 -- Glow
+logo.TextStrokeColor3 = Color3.fromRGB(255, 100, 100)
+logo.Parent = screenGui
+
+-- Tela de Login/Verificação de Key
+local keyFrame = Instance.new("Frame")
+keyFrame.Size = UDim2.new(0.3, 0, 0.4, 0)
+keyFrame.Position = UDim2.new(0.35, 0, 0.5, 0)
+keyFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20) -- Preto futurista
+keyFrame.BorderSizePixel = 0
+keyFrame.Parent = screenGui
+local uiCorner = Instance.new("UICorner")
+uiCorner.CornerRadius = UDim.new(0, 10)
+uiCorner.Parent = keyFrame
+
+local keyInput = Instance.new("TextBox")
+keyInput.Size = UDim2.new(0.8, 0, 0.15, 0)
+keyInput.Position = UDim2.new(0.1, 0, 0.2, 0)
+keyInput.PlaceholderText = "Insira a Key..."
+keyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+keyInput.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+keyInput.Parent = keyFrame
+
+local verifyButton = Instance.new("TextButton")
+verifyButton.Size = UDim2.new(0.8, 0, 0.15, 0)
+verifyButton.Position = UDim2.new(0.1, 0, 0.4, 0)
+verifyButton.Text = "Verificar Key"
+verifyButton.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+verifyButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+verifyButton.Parent = keyFrame
+
+local noKeyButton = Instance.new("TextButton")
+noKeyButton.Size = UDim2.new(0.8, 0, 0.15, 0)
+noKeyButton.Position = UDim2.new(0.1, 0, 0.6, 0)
+noKeyButton.Text = "Não tenho Key"
+noKeyButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+noKeyButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+noKeyButton.Parent = keyFrame
+noKeyButton.Visible = false -- Aparece só se key errada
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(0.8, 0, 0.1, 0)
+statusLabel.Position = UDim2.new(0.1, 0, 0.8, 0)
+statusLabel.Text = ""
+statusLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+statusLabel.Parent = keyFrame
+
+-- Evento de Verificação
+verifyButton.MouseButton1Click:Connect(function()
+    if checkKey(keyInput.Text) then
+        statusLabel.Text = "Key Válida! Carregando Hub..."
+        wait(1)
+        keyFrame.Visible = false
+        millenniumEye.Visible = false
+        -- Carregar o Hub Principal
+        loadHub()
+    else
+        statusLabel.Text = "Key Inválida!"
+        noKeyButton.Visible = true
+    end
+end)
+
+-- Botão Não Tenho Key (Mostra Link do Discord)
+noKeyButton.MouseButton1Click:Connect(function()
+    statusLabel.Text = "Entre no Discord: https://discord.gg/M4R2MPcMsX"
+    -- Para "redirecionar", exibe o link (Roblox não abre links diretamente)
+end)
+
+-- Função para Carregar o Hub Principal (Features)
+function loadHub()
+    local hubFrame = Instance.new("Frame")
+    hubFrame.Size = UDim2.new(0.4, 0, 0.6, 0)
+    hubFrame.Position = UDim2.new(0.3, 0, 0.2, 0)
+    hubFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    hubFrame.Parent = screenGui
+    local uiCornerHub = Instance.new("UICorner")
+    uiCornerHub.CornerRadius = UDim.new(0, 10)
+    uiCornerHub.Parent = hubFrame
+
+    -- Adicionar Toggles para Features (Exemplo para algumas; expanda)
+    local function createToggle(name, posY, toggleVar)
+        local toggleButton = Instance.new("TextButton")
+        toggleButton.Size = UDim2.new(0.8, 0, 0.08, 0)
+        toggleButton.Position = UDim2.new(0.1, 0, posY, 0)
+        toggleButton.Text = name .. ": OFF"
+        toggleButton.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+        toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+        toggleButton.Parent = hubFrame
+        toggleButton.MouseButton1Click:Connect(function()
+            toggles[toggleVar] = not toggles[toggleVar]
+            toggleButton.Text = name .. (toggles[toggleVar] and ": ON" or ": OFF")
+        end)
+    end
+
+    createToggle("Anti-Grab", 0.1, "antiGrab")
+    createToggle("Anti-Kick", 0.2, "antiKick")
+    createToggle("Loop Kill", 0.3, "loopKill")
+    createToggle("Super Throw", 0.4, "superThrow")
+    createToggle("Fly", 0.5, "fly")
+    createToggle("Kill Aura", 0.6, "killAura")
+    -- Adicione mais toggles aqui...
+
+    -- Implementações de Features (Exemplos simplificados; integre de scripts reais)
+    RunService.RenderStepped:Connect(function()
+        if toggles.antiGrab then
+            -- Código anti-grab: Desabilita grabs em LocalPlayer (de Phoenix)
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                LocalPlayer.Character.HumanoidRootPart.Anchored = true -- Simples anti-grab
+                wait(0.1)
+                LocalPlayer.Character.HumanoidRootPart.Anchored = false
+            end
+        end
+
+        if toggles.antiKick then
+            -- Hook para anti-kick (de Exunys/Anti-Kick)
+            game:GetService("Players").LocalPlayer.Kick = function() return end -- Sobrescreve kick client-side
+        end
+
+        if toggles.loopKill then
+            -- Loop kill em target (ex: nearest player)
+            local target = findNearestPlayer()
+            if target then
+                -- Simule kill (de scripts como BlizT)
+                target.Character.Humanoid.Health = 0
+            end
+        end
+
+        if toggles.fly then
+            -- Fly simples
+            LocalPlayer.Character.Humanoid:ChangeState(Enum.HumanoidStateType.Flying)
+        end
+
+        if toggles.killAura then
+            -- Kill Aura: Danifica players próximos
+            for _, player in pairs(Players:GetPlayers()) do
+                if player \~= LocalPlayer and (player.Character.HumanoidRootPart.Position - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude < 10 then
+                    player.Character.Humanoid.Health = 0
+                end
+            end
+        end
+
+        -- Mais impls: Super Throw (aumenta velocity), Silent Aim (raycast), etc. Expanda com códigos de , 
+    end)
+end
+
+-- Função Auxiliar: Encontrar Jogador Mais Próximo
+function findNearestPlayer()
+    local nearest = nil
+    local minDist = math.huge
+    for _, player in pairs(Players:GetPlayers()) do
+        if player \~= LocalPlayer and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+            local dist = (player.Character.HumanoidRootPart.Position - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude
+            if dist < minDist then
+                minDist = dist
+                nearest = player
+            end
+        end
+    end
+    return nearest
+end
+
+-- Carregar shaders (ex: de free hubs)
+if toggles.shaders then
+    -- Código de shaders (integre de Orca ou Phoenix)
+end
+
+-- Integrações de Outros Scripts: Para mais features, adicione loadstring de hubs free/paid
+-- Ex: BlizT Hub: loadstring(game:HttpGet("https://raw.githubusercontent.com/BlizTBr/scripts/refs/heads/main/FTAP.lua"))()
+-- Cosmic Hub: (de ) - Use se paid
+-- Aviso: Misture com cuidado para evitar conflitos
+
+print("Millennium Hub Carregado! Insira a Key para acessar.")
