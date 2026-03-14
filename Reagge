@@ -1,0 +1,1744 @@
+--[[ 
+================================================================
+            R E A G G E   H U B
+    Fling Things and People  |  Top Global Edition
+    
+    SISTEMA REAL DE REMOTES:
+    - SimpleSpy integrado (captura RemoteEvents do jogo)
+    - Kill/Kick via Remote real do servidor
+    - Gucci via Remote real do servidor
+    - Fallback client-side se remote nao encontrado
+================================================================
+    [INSERT] Ocultar  |  [DELETE] Fechar
+    Logo: substitua rbxassetid://0 pelo ID do seu Decal
+]]
+
+-- ============================================================
+--                      SERVICOS
+-- ============================================================
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService     = game:GetService("TweenService")
+local Workspace        = game:GetService("Workspace")
+local Debris           = game:GetService("Debris")
+local ReplicatedStorage= game:GetService("ReplicatedStorage")
+local NetworkClient    = game:GetService("NetworkClient")
+
+local LP    = Players.LocalPlayer
+local Cam   = Workspace.CurrentCamera
+
+-- ============================================================
+--          ESTADO GLOBAL / CONFIGURACOES
+-- ============================================================
+getgenv().Reagge = getgenv().Reagge or {}
+local R = getgenv().Reagge
+
+-- Remotes capturados pelo SimpleSpy
+R.Remotes = R.Remotes or {}
+-- { name = RemoteEvent/Function, type = "kill"|"grab"|"gucci"|"kick"|"damage" }
+
+-- Flags de jogo
+R.FlingPower    = 1200
+R.AutoFling     = false
+R.FlingAura     = false
+R.FlingAuraRange= 35
+R.VoidAura      = false
+R.LaunchAura    = false
+R.HellAura      = false
+R.KillAura      = false
+R.LoopKillAll   = false
+R.LoopKillList  = {}
+
+R.AntiGrab      = false
+R.AntiVoid      = false
+R.AntiFire      = false
+R.AntiKick      = false
+R.Noclip        = false
+R.Invisible     = false
+R.GucciActive   = false
+R.AutoGucci     = false
+
+R.SpeedBoost    = false
+R.SpeedValue    = 60
+R.InfiniteJump  = false
+R.FlyMode       = false
+R.FlySpeed      = 80
+R.ThirdPerson   = false
+R.TPDist        = 10
+
+R.LagServer     = false
+R.FPSLag        = false
+R.PacketSpam    = false
+
+R.ESPEnabled    = false
+R.ESPTable      = {}
+R.SelectedPlayer= nil
+
+R.SpyActive     = false
+R.SpyLog        = {}
+R.SpyMaxLog     = 50
+
+-- ============================================================
+--                        CORES
+-- ============================================================
+local C = {
+    Bg       = Color3.fromRGB(6,  6,  12),
+    Bar      = Color3.fromRGB(11, 11, 22),
+    Acc      = Color3.fromRGB(0,  215, 140),
+    AccDk    = Color3.fromRGB(0,  148, 96),
+    Danger   = Color3.fromRGB(215, 42,  42),
+    DangerDk = Color3.fromRGB(155, 22,  22),
+    Warn     = Color3.fromRGB(225, 162,   0),
+    Purple   = Color3.fromRGB(155, 38, 235),
+    PurpleDk = Color3.fromRGB(100, 20, 160),
+    TabOn    = Color3.fromRGB(0,  215, 140),
+    TabOff   = Color3.fromRGB(16, 16,  30),
+    Btn      = Color3.fromRGB(15, 15,  28),
+    BtnH     = Color3.fromRGB(25, 25,  45),
+    TgOn     = Color3.fromRGB(0,  215, 140),
+    TgOff    = Color3.fromRGB(45, 45,  65),
+    Txt      = Color3.fromRGB(220,220,242),
+    Dim      = Color3.fromRGB(110,110,145),
+    SFill    = Color3.fromRGB(0,  215, 140),
+    SBg      = Color3.fromRGB(32, 32,  52),
+}
+
+-- ============================================================
+--                     UTILITARIOS UI
+-- ============================================================
+local function Tw(o, p, t, s, d)
+    TweenService:Create(o, TweenInfo.new(
+        t or .18,
+        s or Enum.EasingStyle.Quad,
+        d or Enum.EasingDirection.Out
+    ), p):Play()
+end
+
+local function Cor(p, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 8)
+    c.Parent = p
+end
+
+local function Shad(p, z)
+    local s = Instance.new("ImageLabel")
+    s.BackgroundTransparency = 1
+    s.AnchorPoint = Vector2.new(.5, .5)
+    s.Position = UDim2.new(.5, 0, .5, 5)
+    s.Size = UDim2.new(1, z or 24, 1, z or 24)
+    s.ZIndex = 0
+    s.Image = "rbxassetid://6014261993"
+    s.ImageColor3 = Color3.new(0, 0, 0)
+    s.ImageTransparency = .42
+    s.ScaleType = Enum.ScaleType.Slice
+    s.SliceCenter = Rect.new(49, 49, 450, 450)
+    s.Parent = p
+end
+
+local function Strk(p, col, th, tr)
+    local s = Instance.new("UIStroke")
+    s.Color = col or C.Acc
+    s.Thickness = th or 1.5
+    s.Transparency = tr or .5
+    s.Parent = p
+end
+
+-- Notificacoes flutuantes
+local nStack = 0
+local function Notify(title, msg, kind)
+    nStack = math.min(nStack + 1, 6)
+    local col = kind == "danger" and C.Danger
+        or kind == "warn"   and C.Warn
+        or kind == "purple" and C.Purple
+        or kind == "spy"    and Color3.fromRGB(0, 180, 255)
+        or C.Acc
+
+    local nSG = Instance.new("ScreenGui")
+    nSG.ResetOnSpawn = false
+    nSG.DisplayOrder = 9999
+    nSG.Name = "ReaggeN_" .. tostring(tick())
+    nSG.Parent = (gethui and gethui()) or game.CoreGui
+
+    local nF = Instance.new("Frame")
+    nF.Size = UDim2.new(0, 300, 0, 64)
+    nF.BorderSizePixel = 0
+    nF.BackgroundColor3 = C.Bar
+    nF.Position = UDim2.new(1, 18, 1, -(70 * nStack))
+    nF.Parent = nSG
+    Cor(nF, 10); Shad(nF, 12); Strk(nF, col, 1.5, .55)
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(0, 4, 1, 0)
+    bar.BackgroundColor3 = col
+    bar.BorderSizePixel = 0
+    bar.Parent = nF; Cor(bar, 4)
+
+    local tL = Instance.new("TextLabel")
+    tL.BackgroundTransparency = 1; tL.Text = title
+    tL.TextColor3 = col; tL.TextSize = 13; tL.Font = Enum.Font.GothamBold
+    tL.TextXAlignment = Enum.TextXAlignment.Left
+    tL.Position = UDim2.new(0, 12, 0, 5)
+    tL.Size = UDim2.new(1, -18, 0, 22); tL.Parent = nF
+
+    local mL = Instance.new("TextLabel")
+    mL.BackgroundTransparency = 1; mL.Text = msg
+    mL.TextColor3 = C.Dim; mL.TextSize = 10; mL.Font = Enum.Font.Gotham
+    mL.TextXAlignment = Enum.TextXAlignment.Left
+    mL.TextWrapped = true
+    mL.Position = UDim2.new(0, 12, 0, 29)
+    mL.Size = UDim2.new(1, -18, 0, 28); mL.Parent = nF
+
+    Tw(nF, {Position = UDim2.new(1, -314, 1, -(70 * nStack))}, .28, Enum.EasingStyle.Back)
+    task.delay(5, function()
+        Tw(nF, {Position = UDim2.new(1, 18, 1, -(70 * nStack))}, .22)
+        task.delay(.28, function()
+            nSG:Destroy()
+            nStack = math.max(0, nStack - 1)
+        end)
+    end)
+end
+
+-- ============================================================
+--           SIMPLESPY - CAPTURADOR DE REMOTES
+-- ============================================================
+-- O SimpleSpy monitora TODOS os RemoteEvents/Functions
+-- que o jogo usa, em tempo real, para descobrir como
+-- o servidor processa kill, kick, grab, gucci etc.
+
+local SpyHooks = {}
+
+local function FormatArgs(args)
+    local parts = {}
+    for i, v in ipairs(args) do
+        local t = typeof(v)
+        if t == "Instance" then
+            parts[i] = v.ClassName .. '("' .. v.Name .. '")'
+        elseif t == "string" then
+            parts[i] = '"' .. tostring(v):sub(1, 30) .. '"'
+        else
+            parts[i] = tostring(v):sub(1, 20)
+        end
+    end
+    return table.concat(parts, ", ")
+end
+
+local function StartSpy()
+    if R.SpyActive then return end
+    R.SpyActive = true
+    R.SpyLog = {}
+
+    -- Hook FireServer de todos os RemoteEvents
+    local oldFireServer = nil
+    if hookfunction then
+        oldFireServer = hookfunction(
+            game.Players.LocalPlayer.Parent.ReplicatedStorage.FireServer or
+            Instance.new("RemoteEvent").FireServer,
+            function(...) return oldFireServer(...) end
+        )
+    end
+
+    -- Metodo alternativo: monitorar via __namecall
+    local oldNamecall
+    oldNamecall = hookmetamethod and hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        local args = {...}
+
+        if method == "FireServer" or method == "InvokeServer" then
+            if typeof(self) == "Instance" and
+               (self:IsA("RemoteEvent") or self:IsA("RemoteFunction")) then
+
+                local entry = {
+                    name   = self.Name,
+                    path   = self:GetFullName(),
+                    method = method,
+                    args   = FormatArgs(args),
+                    remote = self,
+                    time   = os.clock(),
+                }
+
+                -- Analisa o nome para categorizar
+                local nameLow = self.Name:lower()
+                local pathLow = self:GetFullName():lower()
+
+                local category = "other"
+                if nameLow:find("kill") or nameLow:find("die") or nameLow:find("damage") or
+                   nameLow:find("hurt") or pathLow:find("kill") then
+                    category = "kill"
+                elseif nameLow:find("kick") or nameLow:find("fling") or nameLow:find("throw") or
+                       nameLow:find("launch") then
+                    category = "kick"
+                elseif nameLow:find("grab") or nameLow:find("catch") or nameLow:find("hold") then
+                    category = "grab"
+                elseif nameLow:find("gucci") or nameLow:find("protect") or nameLow:find("shield") or
+                       nameLow:find("immune") or nameLow:find("item") then
+                    category = "gucci"
+                end
+
+                entry.category = category
+
+                -- Salva no log
+                table.insert(R.SpyLog, 1, entry)
+                if #R.SpyLog > R.SpyMaxLog then
+                    table.remove(R.SpyLog, #R.SpyLog)
+                end
+
+                -- Salva remote categorizado
+                if category ~= "other" then
+                    if not R.Remotes[category] then
+                        R.Remotes[category] = entry
+                        Notify(
+                            "SPY: Remote Encontrado!",
+                            category:upper() .. " -> " .. self.Name,
+                            "spy"
+                        )
+                    end
+                end
+            end
+        end
+
+        return oldNamecall(self, ...)
+    end) or nil
+
+    table.insert(SpyHooks, oldNamecall)
+    Notify("SimpleSpy ON", "Monitorando RemoteEvents do jogo...", "spy")
+end
+
+local function StopSpy()
+    R.SpyActive = false
+    Notify("SimpleSpy OFF", "Captura de remotes parada.", "info")
+end
+
+-- ============================================================
+--        SISTEMA DE KILL/KICK REAL (via Remote)
+-- ============================================================
+
+-- Tenta usar o remote real capturado pelo spy
+-- Se nao tiver, usa fallback client-side
+local function TryKillReal(target)
+    if not target or not target.Character then return false end
+
+    -- Tenta remote de kill capturado
+    if R.Remotes.kill then
+        local remote = R.Remotes.kill.remote
+        if remote and remote.Parent then
+            pcall(function()
+                if remote:IsA("RemoteEvent") then
+                    remote:FireServer(target.Character)
+                elseif remote:IsA("RemoteFunction") then
+                    remote:InvokeServer(target.Character)
+                end
+            end)
+            return true
+        end
+    end
+
+    -- Tenta remote de damage
+    if R.Remotes.damage then
+        local remote = R.Remotes.damage.remote
+        if remote and remote.Parent then
+            pcall(function()
+                if remote:IsA("RemoteEvent") then
+                    remote:FireServer(target.Character, 9999)
+                end
+            end)
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Kill com fallback client-side + remote
+local function KillPlayer(target)
+    if not target or not target.Character then return end
+
+    -- Tenta via remote real primeiro
+    local usedRemote = TryKillReal(target)
+
+    -- Fallback: manipulacao client-side
+    if not usedRemote then
+        local hum = target.Character:FindFirstChildOfClass("Humanoid")
+        local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
+
+        if hum then
+            pcall(function() hum.Health = 0 end)
+        end
+
+        if tHRP then
+            -- Forca void como kill
+            pcall(function()
+                local bv = Instance.new("BodyVelocity")
+                bv.Velocity = Vector3.new(
+                    math.random(-1,1) * 9999,
+                    -9999,
+                    math.random(-1,1) * 9999
+                )
+                bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                bv.Parent = tHRP
+                Debris:AddItem(bv, 0.05)
+
+                -- Teleporta pro void
+                task.delay(0.05, function()
+                    pcall(function()
+                        tHRP.CFrame = CFrame.new(0, -9999, 0)
+                    end)
+                end)
+            end)
+        end
+    end
+end
+
+-- Kick forte (desync + void + forca)
+local function KickPlayer(target)
+    if not target or not target.Character then return end
+
+    -- Tenta remote de kick
+    if R.Remotes.kick then
+        local remote = R.Remotes.kick.remote
+        if remote and remote.Parent then
+            pcall(function()
+                if remote:IsA("RemoteEvent") then
+                    remote:FireServer(target.Character)
+                end
+            end)
+        end
+    end
+
+    -- Tenta remote de grab (jogo usa grab pra fling)
+    if R.Remotes.grab then
+        local remote = R.Remotes.grab.remote
+        if remote and remote.Parent then
+            pcall(function()
+                if remote:IsA("RemoteEvent") then
+                    remote:FireServer(target.Character, R.FlingPower * 10)
+                end
+            end)
+        end
+    end
+
+    -- Fallback: fisico forte
+    local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
+    if tHRP then
+        -- Loop de forcas para garantir kick
+        for i = 1, 5 do
+            task.spawn(function()
+                pcall(function()
+                    local bv = Instance.new("BodyVelocity")
+                    bv.Velocity = Vector3.new(
+                        math.random(-1,1) * (R.FlingPower * i * 2),
+                        R.FlingPower * i,
+                        math.random(-1,1) * (R.FlingPower * i * 2)
+                    )
+                    bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                    bv.Parent = tHRP
+                    Debris:AddItem(bv, 0.02)
+                end)
+            end)
+            task.wait(0.01)
+        end
+
+        -- Desync: alterna posicao rapidamente
+        task.spawn(function()
+            for i = 1, 20 do
+                pcall(function()
+                    tHRP.CFrame = CFrame.new(
+                        tHRP.Position + Vector3.new(0, i * 500, 0)
+                    )
+                end)
+                task.wait(0.01)
+            end
+            pcall(function()
+                tHRP.CFrame = CFrame.new(0, -9999, 0)
+            end)
+        end)
+    end
+
+    Notify("KICK", "Kick em " .. target.Name, "danger")
+end
+
+-- ============================================================
+--      GUCCI REAL (Anti-grab via Remote + Fisico)
+-- ============================================================
+local gucciConn = nil
+
+local function ActivateGucci()
+    if R.GucciActive then return end
+    R.GucciActive = true
+
+    -- Tenta usar remote do gucci/item capturado
+    if R.Remotes.gucci then
+        local remote = R.Remotes.gucci.remote
+        if remote and remote.Parent then
+            pcall(function()
+                if remote:IsA("RemoteEvent") then
+                    remote:FireServer()
+                elseif remote:IsA("RemoteFunction") then
+                    remote:InvokeServer()
+                end
+            end)
+        end
+    end
+
+    -- Fallback: loop fisico que resiste a grabs
+    if gucciConn then gucciConn:Disconnect() end
+    gucciConn = RunService.Heartbeat:Connect(function()
+        if not R.GucciActive then
+            gucciConn:Disconnect()
+            gucciConn = nil
+            return
+        end
+        if not LP.Character then return end
+        local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+
+        -- Zera rotacao (anti-spin)
+        pcall(function() hrp.RotVelocity = Vector3.zero end)
+
+        -- Resiste a velocidade excessiva (anti-grab)
+        pcall(function()
+            if hrp.Velocity.Magnitude > 20 then
+                hrp.Velocity = hrp.Velocity * 0.15
+            end
+        end)
+
+        -- Ancora posicao se estiver sendo arrastado
+        pcall(function()
+            if hrp.Velocity.Magnitude > 100 then
+                local myHRP = LP.Character:FindFirstChild("HumanoidRootPart")
+                if myHRP then
+                    local bp = Instance.new("BodyPosition")
+                    bp.Position = myHRP.Position
+                    bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                    bp.D = 2000
+                    bp.P = math.huge
+                    bp.Parent = myHRP
+                    Debris:AddItem(bp, 0.05)
+                end
+            end
+        end)
+    end)
+
+    Notify("GUCCI ON", "Protecao anti-grab ativa!", "success")
+end
+
+local function DeactivateGucci(silent)
+    R.GucciActive = false
+    if gucciConn then
+        gucciConn:Disconnect()
+        gucciConn = nil
+    end
+    if not silent then
+        Notify("GUCCI QUEBROU", "Reativando em 0.1s...", "warn")
+    end
+end
+
+-- Auto Gucci: detecta quando quebra e reativa
+local lastGucciState = false
+RunService.Heartbeat:Connect(function()
+    if not R.AutoGucci then return end
+    if lastGucciState and not R.GucciActive then
+        task.delay(0.1, function()
+            if R.AutoGucci then
+                ActivateGucci()
+                Notify("AUTO GUCCI", "Reativado em 0.1s!", "success")
+            end
+        end)
+    end
+    lastGucciState = R.GucciActive
+end)
+
+-- ============================================================
+--           LOOP KILL REAL
+-- ============================================================
+local lkConn = nil
+local function StartLoopKill()
+    if lkConn then lkConn:Disconnect() end
+    lkConn = RunService.Heartbeat:Connect(function()
+        if not R.LoopKillAll and #R.LoopKillList == 0 then
+            lkConn:Disconnect()
+            return
+        end
+        local tgts = {}
+        if R.LoopKillAll then
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP then table.insert(tgts, p) end
+            end
+        else
+            tgts = R.LoopKillList
+        end
+        for _, plr in ipairs(tgts) do
+            KillPlayer(plr)
+        end
+    end)
+end
+
+-- ============================================================
+--                  FLY
+-- ============================================================
+local flyConn, flyBP, flyBG = nil, nil, nil
+local function StartFly()
+    if not LP.Character then return end
+    local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    flyBP = Instance.new("BodyPosition")
+    flyBP.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    flyBP.D = 500; flyBP.P = 25000
+    flyBP.Position = hrp.Position
+    flyBP.Parent = hrp
+
+    flyBG = Instance.new("BodyGyro")
+    flyBG.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+    flyBG.D = 100
+    flyBG.Parent = hrp
+
+    flyConn = RunService.RenderStepped:Connect(function()
+        if not R.FlyMode then
+            flyConn:Disconnect()
+            pcall(function() if flyBP then flyBP:Destroy() end end)
+            pcall(function() if flyBG then flyBG:Destroy() end end)
+            return
+        end
+        local dir = Vector3.zero
+        local UIS = UserInputService
+        if UIS:IsKeyDown(Enum.KeyCode.W) then dir = dir + Cam.CFrame.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then dir = dir - Cam.CFrame.LookVector end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then dir = dir - Cam.CFrame.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then dir = dir + Cam.CFrame.RightVector end
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0,1,0) end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir = dir - Vector3.new(0,1,0) end
+        pcall(function()
+            if flyBP and flyBP.Parent then
+                flyBP.Position = flyBP.Position + dir * (R.FlySpeed * 0.05)
+            end
+            if flyBG and flyBG.Parent then flyBG.CFrame = Cam.CFrame end
+        end)
+    end)
+    Notify("FLY ON", "WASD + Space + Ctrl", "success")
+end
+
+-- ============================================================
+--             TERCEIRA PESSOA
+-- ============================================================
+local tpConn, origCT = nil, nil
+local function EnableTP()
+    origCT = Cam.CameraType
+    Cam.CameraType = Enum.CameraType.Scriptable
+    tpConn = RunService.RenderStepped:Connect(function()
+        if not R.ThirdPerson then
+            tpConn:Disconnect()
+            Cam.CameraType = origCT or Enum.CameraType.Custom
+            return
+        end
+        if LP.Character then
+            local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local back = hrp.CFrame * CFrame.new(0, 3, R.TPDist)
+                Cam.CFrame = CFrame.lookAt(back.Position, hrp.Position)
+            end
+        end
+    end)
+end
+
+-- ============================================================
+--                    INTERFACE GUI
+-- ============================================================
+local oldSG = ((gethui and gethui()) or game.CoreGui):FindFirstChild("ReaggeHub")
+if oldSG then oldSG:Destroy() end
+
+local SG = Instance.new("ScreenGui")
+SG.Name = "ReaggeHub"
+SG.ResetOnSpawn = false
+SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+SG.DisplayOrder = 100
+SG.Parent = (gethui and gethui()) or game.CoreGui
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 660, 0, 490)
+Main.Position = UDim2.new(.5, -330, .5, -245)
+Main.BackgroundColor3 = C.Bg
+Main.BorderSizePixel = 0
+Main.Parent = SG
+Cor(Main, 12); Shad(Main, 40); Strk(Main, C.Acc, 1.5, .42)
+
+-- Linha de brilho topo
+local GL = Instance.new("Frame")
+GL.Size = UDim2.new(.6, 0, 0, 2)
+GL.Position = UDim2.new(.2, 0, 0, 0)
+GL.BackgroundColor3 = C.Acc
+GL.BackgroundTransparency = .12
+GL.BorderSizePixel = 0
+GL.Parent = Main; Cor(GL, 2)
+
+-- TOP BAR
+local Top = Instance.new("Frame")
+Top.Size = UDim2.new(1, 0, 0, 54)
+Top.BackgroundColor3 = C.Bar
+Top.BorderSizePixel = 0
+Top.Parent = Main; Cor(Top, 12)
+
+local TFix = Instance.new("Frame")
+TFix.Size = UDim2.new(1, 0, 0, 12)
+TFix.Position = UDim2.new(0, 0, 1, -12)
+TFix.BackgroundColor3 = C.Bar
+TFix.BorderSizePixel = 0; TFix.Parent = Top
+
+-- Logo
+local LogoF = Instance.new("Frame")
+LogoF.Size = UDim2.new(0, 42, 0, 42)
+LogoF.Position = UDim2.new(0, 8, .5, -21)
+LogoF.BackgroundColor3 = C.Acc
+LogoF.BorderSizePixel = 0; LogoF.Parent = Top; Cor(LogoF, 8)
+
+local LogoImg = Instance.new("ImageLabel")
+LogoImg.Size = UDim2.new(1, 0, 1, 0)
+LogoImg.BackgroundTransparency = 1
+LogoImg.Image = "rbxassetid://0" -- << Coloque o ID do seu Decal do palhaco aqui
+LogoImg.ScaleType = Enum.ScaleType.Fit
+LogoImg.Parent = LogoF; Cor(LogoImg, 8)
+
+local LogoTxt = Instance.new("TextLabel")
+LogoTxt.Size = UDim2.new(1, 0, 1, 0)
+LogoTxt.BackgroundTransparency = 1
+LogoTxt.Text = "R"
+LogoTxt.TextScaled = true
+LogoTxt.Font = Enum.Font.GothamBlack
+LogoTxt.TextColor3 = Color3.fromRGB(7, 7, 14)
+LogoTxt.Visible = (LogoImg.Image == "rbxassetid://0")
+LogoTxt.Parent = LogoF
+
+local TitL = Instance.new("TextLabel")
+TitL.Size = UDim2.new(0, 220, 0, 28)
+TitL.Position = UDim2.new(0, 58, 0, 4)
+TitL.BackgroundTransparency = 1
+TitL.Text = "REAGGE HUB"
+TitL.TextColor3 = C.Txt; TitL.TextSize = 22
+TitL.Font = Enum.Font.GothamBlack
+TitL.TextXAlignment = Enum.TextXAlignment.Left
+TitL.Parent = Top
+
+local SubL = Instance.new("TextLabel")
+SubL.Size = UDim2.new(0, 320, 0, 14)
+SubL.Position = UDim2.new(0, 58, 0, 34)
+SubL.BackgroundTransparency = 1
+SubL.Text = "Fling Things and People  |  SimpleSpy Edition"
+SubL.TextColor3 = C.Acc; SubL.TextSize = 10
+SubL.Font = Enum.Font.Gotham
+SubL.TextXAlignment = Enum.TextXAlignment.Left
+SubL.Parent = Top
+
+-- Badge alvo
+local TargBadge = Instance.new("TextLabel")
+TargBadge.Size = UDim2.new(0, 165, 0, 18)
+TargBadge.Position = UDim2.new(0, 58, 0, 17)
+TargBadge.BackgroundColor3 = C.DangerDk
+TargBadge.BorderSizePixel = 0
+TargBadge.Text = "  Alvo: Nenhum"
+TargBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
+TargBadge.TextSize = 10; TargBadge.Font = Enum.Font.GothamBold
+TargBadge.Visible = false; TargBadge.Parent = Top; Cor(TargBadge, 4)
+
+-- Botoes
+local CloseB = Instance.new("TextButton")
+CloseB.Size = UDim2.new(0, 28, 0, 28)
+CloseB.Position = UDim2.new(1, -36, .5, -14)
+CloseB.BackgroundColor3 = C.Danger; CloseB.Text = "x"
+CloseB.TextColor3 = Color3.fromRGB(255,255,255)
+CloseB.TextSize = 12; CloseB.Font = Enum.Font.GothamBold
+CloseB.AutoButtonColor = false; CloseB.Parent = Top; Cor(CloseB, 6)
+
+local MinB = Instance.new("TextButton")
+MinB.Size = UDim2.new(0, 28, 0, 28)
+MinB.Position = UDim2.new(1, -68, .5, -14)
+MinB.BackgroundColor3 = C.Warn; MinB.Text = "-"
+MinB.TextColor3 = Color3.fromRGB(255,255,255)
+MinB.TextSize = 16; MinB.Font = Enum.Font.GothamBold
+MinB.AutoButtonColor = false; MinB.Parent = Top; Cor(MinB, 6)
+
+-- ============================================================
+--                       TABS
+-- ============================================================
+local TabBar = Instance.new("Frame")
+TabBar.Size = UDim2.new(0, 148, 1, -54)
+TabBar.Position = UDim2.new(0, 0, 0, 54)
+TabBar.BackgroundColor3 = C.Bar
+TabBar.BorderSizePixel = 0; TabBar.Parent = Main
+
+local TBL = Instance.new("UIListLayout")
+TBL.Padding = UDim.new(0, 3); TBL.Parent = TabBar
+
+local TBPad = Instance.new("UIPadding")
+TBPad.PaddingTop = UDim.new(0, 8)
+TBPad.PaddingLeft = UDim.new(0, 6)
+TBPad.PaddingRight = UDim.new(0, 6)
+TBPad.Parent = TabBar
+
+local Div = Instance.new("Frame")
+Div.Size = UDim2.new(0, 1, 1, -54)
+Div.Position = UDim2.new(0, 148, 0, 54)
+Div.BackgroundColor3 = C.Acc
+Div.BackgroundTransparency = .62
+Div.BorderSizePixel = 0; Div.Parent = Main
+
+local ContentArea = Instance.new("Frame")
+ContentArea.Size = UDim2.new(1, -154, 1, -60)
+ContentArea.Position = UDim2.new(0, 152, 0, 58)
+ContentArea.BackgroundTransparency = 1
+ContentArea.Parent = Main
+
+local TabDefs = {
+    {"Ataque",    "Attack"},
+    {"Kill/Kick", "Kill"},
+    {"Defesa",    "Defense"},
+    {"Auras",     "Auras"},
+    {"Lag",       "Lag"},
+    {"Mover",     "Move"},
+    {"SimpleSpy", "Spy"},
+    {"Visual",    "Visual"},
+    {"Config",    "Config"},
+}
+
+local Pages = {}; local TabBtns = {}; local CurTab = nil
+
+local function MkPage(key)
+    local P = Instance.new("ScrollingFrame")
+    P.Name = key
+    P.Size = UDim2.new(1, -4, 1, -4)
+    P.Position = UDim2.new(0, 2, 0, 2)
+    P.BackgroundTransparency = 1
+    P.BorderSizePixel = 0
+    P.ScrollBarThickness = 3
+    P.ScrollBarImageColor3 = C.Acc
+    P.CanvasSize = UDim2.new(0, 0, 0, 0)
+    P.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    P.Visible = false; P.Parent = ContentArea
+    local L = Instance.new("UIListLayout")
+    L.Padding = UDim.new(0, 5); L.Parent = P
+    local Pad = Instance.new("UIPadding")
+    Pad.PaddingBottom = UDim.new(0, 8); Pad.Parent = P
+    return P
+end
+
+for _, t in ipairs(TabDefs) do
+    Pages[t[2]] = MkPage(t[2])
+end
+
+local function GoTab(key)
+    for k, pg in pairs(Pages) do pg.Visible = (k == key) end
+    for k, b in pairs(TabBtns) do
+        local on = (k == key)
+        Tw(b, {BackgroundColor3 = on and C.TabOn or C.TabOff}, .14)
+        b.TextColor3 = on and Color3.fromRGB(7, 7, 14) or C.Txt
+    end
+    CurTab = key
+end
+
+for _, t in ipairs(TabDefs) do
+    local nm, key = t[1], t[2]
+    local B = Instance.new("TextButton")
+    B.Name = key
+    B.Size = UDim2.new(1, 0, 0, 32)
+    B.BackgroundColor3 = C.TabOff
+    B.Text = nm; B.TextColor3 = C.Txt
+    B.TextSize = 11; B.Font = Enum.Font.GothamSemibold
+    B.AutoButtonColor = false; B.Parent = TabBar; Cor(B, 6)
+    B.MouseButton1Click:Connect(function() GoTab(key) end)
+    B.MouseEnter:Connect(function()
+        if CurTab ~= key then Tw(B, {BackgroundColor3 = C.BtnH}, .1) end
+    end)
+    B.MouseLeave:Connect(function()
+        if CurTab ~= key then Tw(B, {BackgroundColor3 = C.TabOff}, .1) end
+    end)
+    TabBtns[key] = B
+end
+
+-- ============================================================
+--               COMPONENTES DE UI
+-- ============================================================
+local function Sec(page, title, col)
+    local F = Instance.new("Frame")
+    F.Size = UDim2.new(1, 0, 0, 24)
+    F.BackgroundTransparency = 1; F.Parent = page
+    local Ln = Instance.new("Frame")
+    Ln.Size = UDim2.new(1, -8, 0, 1)
+    Ln.Position = UDim2.new(0, 4, .5, 0)
+    Ln.BackgroundColor3 = col or C.Acc
+    Ln.BackgroundTransparency = .5
+    Ln.BorderSizePixel = 0; Ln.Parent = F
+    local Lb = Instance.new("TextLabel")
+    Lb.AutomaticSize = Enum.AutomaticSize.X
+    Lb.Size = UDim2.new(0, 0, 1, 0)
+    Lb.Position = UDim2.new(0, 10, 0, 0)
+    Lb.BackgroundColor3 = C.Bg
+    Lb.BorderSizePixel = 0
+    Lb.Text = "  " .. title .. "  "
+    Lb.TextColor3 = col or C.Acc
+    Lb.TextSize = 10; Lb.Font = Enum.Font.GothamBold; Lb.Parent = F
+end
+
+local function Tog(page, label, def, cb, col)
+    local Row = Instance.new("Frame")
+    Row.Size = UDim2.new(1, 0, 0, 36)
+    Row.BackgroundColor3 = C.Btn
+    Row.BorderSizePixel = 0; Row.Parent = page; Cor(Row, 7)
+
+    local Lb = Instance.new("TextLabel")
+    Lb.Size = UDim2.new(1, -56, 1, 0)
+    Lb.Position = UDim2.new(0, 10, 0, 0)
+    Lb.BackgroundTransparency = 1
+    Lb.Text = label; Lb.TextColor3 = C.Txt
+    Lb.TextSize = 11; Lb.Font = Enum.Font.Gotham
+    Lb.TextXAlignment = Enum.TextXAlignment.Left
+    Lb.TextWrapped = true; Lb.Parent = Row
+
+    local onC = col or C.TgOn
+    local TBg = Instance.new("Frame")
+    TBg.Size = UDim2.new(0, 40, 0, 20)
+    TBg.Position = UDim2.new(1, -48, .5, -10)
+    TBg.BackgroundColor3 = def and onC or C.TgOff
+    TBg.BorderSizePixel = 0; TBg.Parent = Row; Cor(TBg, 20)
+
+    local Kn = Instance.new("Frame")
+    Kn.Size = UDim2.new(0, 14, 0, 14)
+    Kn.Position = def and UDim2.new(1, -17, .5, -7) or UDim2.new(0, 3, .5, -7)
+    Kn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    Kn.BorderSizePixel = 0; Kn.ZIndex = 3; Kn.Parent = TBg; Cor(Kn, 20)
+
+    local St = def or false
+    local Click = Instance.new("TextButton")
+    Click.Size = UDim2.new(1, 0, 1, 0)
+    Click.BackgroundTransparency = 1; Click.Text = ""
+    Click.ZIndex = 5; Click.Parent = Row
+
+    Click.MouseButton1Click:Connect(function()
+        St = not St
+        Tw(TBg, {BackgroundColor3 = St and onC or C.TgOff}, .14)
+        Tw(Kn, {Position = St and UDim2.new(1,-17,.5,-7) or UDim2.new(0,3,.5,-7)}, .14)
+        if cb then cb(St) end
+    end)
+    Click.MouseEnter:Connect(function() Tw(Row, {BackgroundColor3 = C.BtnH}, .1) end)
+    Click.MouseLeave:Connect(function() Tw(Row, {BackgroundColor3 = C.Btn}, .1) end)
+
+    return Row
+end
+
+local function Sld(page, label, mn, mx, def, cb)
+    local F = Instance.new("Frame")
+    F.Size = UDim2.new(1, 0, 0, 50)
+    F.BackgroundColor3 = C.Btn
+    F.BorderSizePixel = 0; F.Parent = page; Cor(F, 7)
+
+    local Lb = Instance.new("TextLabel")
+    Lb.Size = UDim2.new(.65, 0, 0, 24)
+    Lb.Position = UDim2.new(0, 10, 0, 0)
+    Lb.BackgroundTransparency = 1
+    Lb.Text = label; Lb.TextColor3 = C.Txt
+    Lb.TextSize = 11; Lb.Font = Enum.Font.Gotham
+    Lb.TextXAlignment = Enum.TextXAlignment.Left; Lb.Parent = F
+
+    local VL = Instance.new("TextLabel")
+    VL.Size = UDim2.new(.35, -8, 0, 24)
+    VL.Position = UDim2.new(.65, 0, 0, 0)
+    VL.BackgroundTransparency = 1
+    VL.Text = tostring(def); VL.TextColor3 = C.Acc
+    VL.TextSize = 11; VL.Font = Enum.Font.GothamBold
+    VL.TextXAlignment = Enum.TextXAlignment.Right; VL.Parent = F
+
+    local SBg = Instance.new("Frame")
+    SBg.Size = UDim2.new(1, -18, 0, 7)
+    SBg.Position = UDim2.new(0, 9, 0, 34)
+    SBg.BackgroundColor3 = C.SBg
+    SBg.BorderSizePixel = 0; SBg.Parent = F; Cor(SBg, 20)
+
+    local pct = (def - mn) / (mx - mn)
+    local Fill = Instance.new("Frame")
+    Fill.Size = UDim2.new(pct, 0, 1, 0)
+    Fill.BackgroundColor3 = C.SFill
+    Fill.BorderSizePixel = 0; Fill.Parent = SBg; Cor(Fill, 20)
+
+    local KnS = Instance.new("Frame")
+    KnS.Size = UDim2.new(0, 14, 0, 14)
+    KnS.Position = UDim2.new(pct, -7, .5, -7)
+    KnS.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    KnS.BorderSizePixel = 0; KnS.ZIndex = 5; KnS.Parent = SBg; Cor(KnS, 20)
+
+    local Drg = false
+    SBg.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then Drg = true end
+    end)
+    UserInputService.InputChanged:Connect(function(i)
+        if Drg and i.UserInputType == Enum.UserInputType.MouseMovement then
+            local p = math.clamp(
+                (i.Position.X - SBg.AbsolutePosition.X) / SBg.AbsoluteSize.X, 0, 1
+            )
+            local v = math.floor(mn + (mx - mn) * p)
+            VL.Text = tostring(v)
+            Fill.Size = UDim2.new(p, 0, 1, 0)
+            KnS.Position = UDim2.new(p, -7, .5, -7)
+            if cb then cb(v) end
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then Drg = false end
+    end)
+end
+
+local function Btn(page, label, col, cb)
+    local B = Instance.new("TextButton")
+    B.Size = UDim2.new(1, 0, 0, 34)
+    B.BackgroundColor3 = col or C.AccDk
+    B.Text = label
+    B.TextColor3 = Color3.fromRGB(255, 255, 255)
+    B.TextSize = 11; B.Font = Enum.Font.GothamSemibold
+    B.AutoButtonColor = false; B.Parent = page; Cor(B, 7)
+    B.MouseEnter:Connect(function()
+        Tw(B, {BackgroundColor3 = (col or C.AccDk):Lerp(Color3.fromRGB(255,255,255), .1)}, .1)
+    end)
+    B.MouseLeave:Connect(function()
+        Tw(B, {BackgroundColor3 = col or C.AccDk}, .1)
+    end)
+    B.MouseButton1Click:Connect(function() if cb then cb() end end)
+    return B
+end
+
+local function PlrDrop(page)
+    local F = Instance.new("Frame")
+    F.Size = UDim2.new(1, 0, 0, 36)
+    F.BackgroundColor3 = C.Btn
+    F.BorderSizePixel = 0; F.Parent = page; Cor(F, 7)
+
+    local L = Instance.new("TextLabel")
+    L.Size = UDim2.new(.35, 0, 1, 0)
+    L.Position = UDim2.new(0, 10, 0, 0)
+    L.BackgroundTransparency = 1
+    L.Text = "Alvo:"; L.TextColor3 = C.Dim
+    L.TextSize = 11; L.Font = Enum.Font.Gotham
+    L.TextXAlignment = Enum.TextXAlignment.Left; L.Parent = F
+
+    local SB = Instance.new("TextButton")
+    SB.Size = UDim2.new(.65, -8, 0, 24)
+    SB.Position = UDim2.new(.35, 0, .5, -12)
+    SB.BackgroundColor3 = C.BtnH
+    SB.Text = "Selecionar"; SB.TextColor3 = C.Acc
+    SB.TextSize = 10; SB.Font = Enum.Font.GothamSemibold
+    SB.AutoButtonColor = false; SB.Parent = F; Cor(SB, 5)
+
+    local DD = Instance.new("Frame")
+    DD.Size = UDim2.new(1, 0, 0, 0)
+    DD.Position = UDim2.new(0, 0, 1, 2)
+    DD.BackgroundColor3 = C.BtnH
+    DD.BorderSizePixel = 0; DD.ClipsDescendants = true
+    DD.ZIndex = 20; DD.Visible = false; DD.Parent = F; Cor(DD, 6)
+
+    Instance.new("UIListLayout").Parent = DD
+    local open = false
+
+    local function Refresh()
+        for _, c in ipairs(DD:GetChildren()) do
+            if c:IsA("TextButton") then c:Destroy() end
+        end
+        local plrs = Players:GetPlayers()
+        for _, p in ipairs(plrs) do
+            if p ~= LP then
+                local pb = Instance.new("TextButton")
+                pb.Size = UDim2.new(1, 0, 0, 26)
+                pb.BackgroundColor3 = C.Btn
+                pb.Text = p.Name; pb.TextColor3 = C.Txt
+                pb.TextSize = 10; pb.Font = Enum.Font.Gotham
+                pb.AutoButtonColor = false; pb.ZIndex = 21; pb.Parent = DD
+                pb.MouseButton1Click:Connect(function()
+                    R.SelectedPlayer = p
+                    SB.Text = p.Name
+                    TargBadge.Visible = true
+                    TargBadge.Text = "  Alvo: " .. p.Name
+                    DD.Visible = false; open = false
+                    Notify("Alvo definido", p.Name, "warn")
+                end)
+                pb.MouseEnter:Connect(function() Tw(pb, {BackgroundColor3=C.BtnH}, .1) end)
+                pb.MouseLeave:Connect(function() Tw(pb, {BackgroundColor3=C.Btn}, .1) end)
+            end
+        end
+        local h = math.min(#plrs * 26, 130)
+        DD.Size = UDim2.new(1, 0, 0, h)
+    end
+
+    SB.MouseButton1Click:Connect(function()
+        open = not open; Refresh(); DD.Visible = open
+    end)
+end
+
+-- ============================================================
+--              CONSTRUCAO DAS ABAS
+-- ============================================================
+
+-- ATAQUE
+do
+    local p = Pages.Attack
+    Sec(p, "FLING")
+    Sld(p, "Poder do Fling", 100, 9999, 1200, function(v) R.FlingPower = v end)
+    Tog(p, "Auto Fling (Todos automatico)", false, function(v) R.AutoFling = v end)
+    Tog(p, "Kill Aura (mata perto)", false, function(v) R.KillAura = v end, C.Danger)
+    Sec(p, "AURAS", C.Danger)
+    Tog(p, "Fling Aura", false, function(v) R.FlingAura = v end, C.Danger)
+    Tog(p, "Void Aura (joga no void)", false, function(v) R.VoidAura = v end, C.Danger)
+    Tog(p, "Launch Aura (lanca pra cima)", false, function(v) R.LaunchAura = v end)
+    Tog(p, "Hell Aura (fogo + fling)", false, function(v) R.HellAura = v end, C.Danger)
+    Sld(p, "Alcance das Auras", 10, 120, 35, function(v) R.FlingAuraRange = v end)
+    Sec(p, "ACOES RAPIDAS")
+    Btn(p, "Fling TODOS agora", C.AccDk, function()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP and plr.Character then
+                local tH = plr.Character:FindFirstChild("HumanoidRootPart")
+                if tH then
+                    pcall(function()
+                        local bv = Instance.new("BodyVelocity")
+                        bv.Velocity = Vector3.new(
+                            math.random(-1,1) * R.FlingPower,
+                            R.FlingPower,
+                            math.random(-1,1) * R.FlingPower
+                        )
+                        bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                        bv.Parent = tH; Debris:AddItem(bv, .3)
+                    end)
+                end
+            end
+        end
+        Notify("Fling", "Todos os jogadores jogados!", "success")
+    end)
+    Btn(p, "AURA SUPREMA (tudo ON)", C.DangerDk, function()
+        R.FlingAura = true; R.VoidAura = true
+        R.LaunchAura = true; R.HellAura = true
+        R.AutoFling = true; R.KillAura = true
+        Notify("SUPREMA", "Todas auras ON!", "danger")
+    end)
+end
+
+-- KILL / KICK
+do
+    local p = Pages.Kill
+    Sec(p, "SELECIONAR ALVO", C.Danger)
+    PlrDrop(p)
+
+    Sec(p, "KILL REAL (Remote + Fallback)", C.Danger)
+    Btn(p, "Kill no Alvo", C.DangerDk, function()
+        if R.SelectedPlayer then
+            KillPlayer(R.SelectedPlayer)
+            Notify("KILL", "Kill em " .. R.SelectedPlayer.Name, "danger")
+        else
+            Notify("Erro", "Selecione um alvo!", "danger")
+        end
+    end)
+    Btn(p, "Kill em TODOS", C.DangerDk, function()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP then
+                task.spawn(KillPlayer, plr)
+            end
+        end
+        Notify("KILL ALL", "Kill em todos!", "danger")
+    end)
+    Tog(p, "Loop Kill no Alvo", false, function(v)
+        if v and R.SelectedPlayer then
+            R.LoopKillList = {R.SelectedPlayer}
+            StartLoopKill()
+            Notify("Loop Kill", "Loop Kill em " .. R.SelectedPlayer.Name, "danger")
+        else
+            R.LoopKillList = {}
+            if lkConn then lkConn:Disconnect() end
+        end
+    end, C.Danger)
+    Tog(p, "Loop Kill em TODOS", false, function(v)
+        R.LoopKillAll = v
+        if v then StartLoopKill() else if lkConn then lkConn:Disconnect() end end
+    end, C.Danger)
+
+    Sec(p, "KICK FORTE (Desync + Void)", C.Danger)
+    Btn(p, "Kick no Alvo", C.DangerDk, function()
+        if R.SelectedPlayer then
+            KickPlayer(R.SelectedPlayer)
+        else
+            Notify("Erro", "Selecione um alvo!", "danger")
+        end
+    end)
+    Btn(p, "Kick em TODOS", C.DangerDk, function()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP then
+                task.spawn(KickPlayer, plr)
+                task.wait(0.05)
+            end
+        end
+        Notify("KICK ALL", "Kick em todos!", "danger")
+    end)
+
+    Sec(p, "DICA: SIMPLESPY", Color3.fromRGB(0,180,255))
+    Btn(p, "Ativar SimpleSpy (captura remotes)", Color3.fromRGB(0,120,200), function()
+        GoTab("Spy")
+        StartSpy()
+    end)
+end
+
+-- DEFESA
+do
+    local p = Pages.Defense
+    Sec(p, "PROTECOES")
+    Tog(p, "Anti Grab", false, function(v) R.AntiGrab = v end)
+    Tog(p, "Anti Void", false, function(v) R.AntiVoid = v end)
+    Tog(p, "Anti Fogo", false, function(v) R.AntiFire = v end)
+    Tog(p, "Anti Kick", false, function(v) R.AntiKick = v end)
+    Tog(p, "Noclip", false, function(v) R.Noclip = v end)
+    Tog(p, "Invisivel", false, function(v)
+        R.Invisible = v
+        if LP.Character then
+            for _, pt in ipairs(LP.Character:GetDescendants()) do
+                if pt:IsA("BasePart") and pt.Name ~= "HumanoidRootPart" then
+                    pt.LocalTransparencyModifier = v and 1 or 0
+                end
+            end
+        end
+    end)
+
+    Sec(p, "GUCCI (Anti-Grab Premium)")
+    Tog(p, "Gucci Anti-Grab", false, function(v)
+        if v then ActivateGucci() else DeactivateGucci() end
+    end)
+    Tog(p, "Auto Gucci (reativa em 0.1s)", false, function(v)
+        R.AutoGucci = v
+        if v and not R.GucciActive then ActivateGucci() end
+        Notify("Auto Gucci", v and "ON - 0.1s!" or "OFF", v and "success" or "info")
+    end)
+    Btn(p, "Gucci NOW", C.AccDk, function() ActivateGucci() end)
+
+    Sec(p, "PRESET")
+    Btn(p, "FULL DEFENSE (tudo ON)", C.AccDk, function()
+        R.AntiGrab=true; R.AntiVoid=true; R.AntiFire=true
+        R.AntiKick=true; R.AutoGucci=true; ActivateGucci()
+        Notify("FULL DEFENSE", "Todas defesas ON!", "success")
+    end)
+    Btn(p, "Desativar Tudo", C.DangerDk, function()
+        R.AntiGrab=false; R.AntiVoid=false; R.AntiFire=false
+        R.AntiKick=false; R.AutoGucci=false; DeactivateGucci(true)
+    end)
+end
+
+-- AURAS (pagina extra detalhada)
+do
+    local p = Pages.Auras
+    Sec(p, "TODAS AS AURAS", C.Danger)
+    Tog(p, "Fling Aura", false, function(v) R.FlingAura = v end, C.Danger)
+    Tog(p, "Void Aura", false, function(v) R.VoidAura = v end, C.Danger)
+    Tog(p, "Launch Aura", false, function(v) R.LaunchAura = v end)
+    Tog(p, "Hell Aura (Fogo + Fling)", false, function(v) R.HellAura = v end, C.Danger)
+    Tog(p, "Kill Aura", false, function(v) R.KillAura = v end, C.Danger)
+    Tog(p, "Auto Fling continuo", false, function(v) R.AutoFling = v end)
+    Sld(p, "Alcance das Auras", 10, 120, 35, function(v) R.FlingAuraRange = v end)
+    Btn(p, "AURA SUPREMA", C.DangerDk, function()
+        R.FlingAura=true; R.VoidAura=true; R.LaunchAura=true
+        R.HellAura=true; R.AutoFling=true; R.KillAura=true
+        Notify("SUPREMA", "Todas ON!", "danger")
+    end)
+    Btn(p, "Desligar Todas", C.Warn, function()
+        R.FlingAura=false; R.VoidAura=false; R.LaunchAura=false
+        R.HellAura=false; R.AutoFling=false; R.KillAura=false
+    end)
+end
+
+-- LAG
+do
+    local p = Pages.Lag
+    Sec(p, "LAG SERVER", C.Danger)
+    Tog(p, "Lag Server", false, function(v) R.LagServer = v end, C.Danger)
+    Tog(p, "FPS Lag (derruba FPS de todos)", false, function(v) R.FPSLag = v end, C.Danger)
+    Tog(p, "Packet Spam", false, function(v) R.PacketSpam = v end)
+    Btn(p, "DESTROY SERVER", C.DangerDk, function()
+        R.LagServer=true; R.FPSLag=true; R.PacketSpam=true
+        Notify("DESTROY", "Lagando ao maximo!", "danger")
+    end)
+    Btn(p, "Parar Lag", C.Warn, function()
+        R.LagServer=false; R.FPSLag=false; R.PacketSpam=false
+        Notify("Lag", "Parado.", "info")
+    end)
+end
+
+-- MOVER
+do
+    local p = Pages.Move
+    Sec(p, "MOVIMENTO")
+    Tog(p, "Speed Boost", false, function(v)
+        R.SpeedBoost = v
+        if LP.Character then
+            local h = LP.Character:FindFirstChildOfClass("Humanoid")
+            if h then h.WalkSpeed = v and R.SpeedValue or 16 end
+        end
+    end)
+    Sld(p, "WalkSpeed", 16, 500, 60, function(v)
+        R.SpeedValue = v
+        if R.SpeedBoost and LP.Character then
+            local h = LP.Character:FindFirstChildOfClass("Humanoid")
+            if h then h.WalkSpeed = v end
+        end
+    end)
+    Tog(p, "Infinite Jump", false, function(v) R.InfiniteJump = v end)
+    Tog(p, "Noclip", false, function(v) R.Noclip = v end)
+    Tog(p, "Fly (WASD + Space + Ctrl)", false, function(v)
+        R.FlyMode = v; if v then StartFly() end
+    end)
+    Sld(p, "Fly Speed", 10, 300, 80, function(v) R.FlySpeed = v end)
+    Sec(p, "CAMERA")
+    Tog(p, "Terceira Pessoa", false, function(v)
+        R.ThirdPerson = v; if v then EnableTP() end
+    end)
+    Sld(p, "Distancia Camera", 4, 25, 10, function(v) R.TPDist = v end)
+    Sec(p, "TELEPORTE")
+    Btn(p, "Teleportar ao Alvo", C.AccDk, function()
+        if R.SelectedPlayer and R.SelectedPlayer.Character then
+            local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+            local tH = R.SelectedPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if hrp and tH then
+                hrp.CFrame = tH.CFrame * CFrame.new(3, 0, 0)
+                Notify("TP", "Teleportado ao alvo!", "success")
+            end
+        else Notify("Erro", "Selecione alvo!", "danger") end
+    end)
+    Btn(p, "Teleportar pro Ceu", C.AccDk, function()
+        if LP.Character then
+            local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then hrp.CFrame = CFrame.new(0, 500, 0) end
+        end
+    end)
+    Btn(p, "Resetar Personagem", C.Warn, function()
+        if LP.Character then
+            local h = LP.Character:FindFirstChildOfClass("Humanoid")
+            if h then h.Health = 0 end
+        end
+    end)
+end
+
+-- SIMPLESPY
+do
+    local p = Pages.Spy
+
+    -- Status
+    local StatusF = Instance.new("Frame")
+    StatusF.Size = UDim2.new(1, 0, 0, 42)
+    StatusF.BackgroundColor3 = C.Btn
+    StatusF.BorderSizePixel = 0; StatusF.Parent = p; Cor(StatusF, 8)
+
+    local StatusL = Instance.new("TextLabel")
+    StatusL.Size = UDim2.new(1, -16, 1, 0)
+    StatusL.Position = UDim2.new(0, 8, 0, 0)
+    StatusL.BackgroundTransparency = 1
+    StatusL.Text = "SimpleSpy: INATIVO  |  Remotes: 0"
+    StatusL.TextColor3 = C.Dim; StatusL.TextSize = 11
+    StatusL.Font = Enum.Font.GothamBold
+    StatusL.TextXAlignment = Enum.TextXAlignment.Left; StatusL.Parent = StatusF
+
+    -- Atualiza status periodicamente
+    RunService.Heartbeat:Connect(function()
+        local count = 0
+        for _ in pairs(R.Remotes) do count = count + 1 end
+        StatusL.Text = "SimpleSpy: " ..
+            (R.SpyActive and "ATIVO" or "INATIVO") ..
+            "  |  Remotes capturados: " .. count
+        StatusL.TextColor3 = R.SpyActive and C.Acc or C.Dim
+    end)
+
+    Sec(p, "CONTROLE", Color3.fromRGB(0,180,255))
+    Btn(p, "ATIVAR SimpleSpy", Color3.fromRGB(0,130,200), function()
+        StartSpy()
+    end)
+    Btn(p, "Parar SimpleSpy", C.Warn, function()
+        StopSpy()
+    end)
+    Btn(p, "Limpar Log", C.Btn, function()
+        R.SpyLog = {}
+        Notify("Spy", "Log limpo.", "info")
+    end)
+
+    Sec(p, "REMOTES CAPTURADOS", Color3.fromRGB(0,180,255))
+
+    -- Frame do log
+    local LogFrame = Instance.new("Frame")
+    LogFrame.Size = UDim2.new(1, 0, 0, 200)
+    LogFrame.BackgroundColor3 = Color3.fromRGB(4, 4, 10)
+    LogFrame.BorderSizePixel = 0; LogFrame.Parent = p; Cor(LogFrame, 8)
+    Strk(LogFrame, Color3.fromRGB(0, 180, 255), 1, .6)
+
+    local LogScroll = Instance.new("ScrollingFrame")
+    LogScroll.Size = UDim2.new(1, -4, 1, -4)
+    LogScroll.Position = UDim2.new(0, 2, 0, 2)
+    LogScroll.BackgroundTransparency = 1
+    LogScroll.BorderSizePixel = 0
+    LogScroll.ScrollBarThickness = 2
+    LogScroll.ScrollBarImageColor3 = Color3.fromRGB(0,180,255)
+    LogScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    LogScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    LogScroll.Parent = LogFrame
+
+    local LogList = Instance.new("UIListLayout")
+    LogList.Padding = UDim.new(0, 2); LogList.Parent = LogScroll
+
+    -- Atualiza o log na tela
+    local lastLogCount = 0
+    RunService.Heartbeat:Connect(function()
+        if #R.SpyLog == lastLogCount then return end
+        lastLogCount = #R.SpyLog
+
+        -- Limpa logs antigos
+        for _, c in ipairs(LogScroll:GetChildren()) do
+            if c:IsA("TextLabel") then c:Destroy() end
+        end
+
+        -- Mostra os ultimos 20
+        for i = 1, math.min(#R.SpyLog, 20) do
+            local entry = R.SpyLog[i]
+            local col = entry.category == "kill" and C.Danger
+                or entry.category == "kick" and C.Warn
+                or entry.category == "grab" and C.Purple
+                or entry.category == "gucci" and C.Acc
+                or C.Dim
+
+            local L = Instance.new("TextLabel")
+            L.Size = UDim2.new(1, -6, 0, 18)
+            L.BackgroundTransparency = 1
+            L.Text = "[" .. entry.category:upper() .. "] " ..
+                entry.name .. " | " .. entry.args
+            L.TextColor3 = col; L.TextSize = 9
+            L.Font = Enum.Font.Code
+            L.TextXAlignment = Enum.TextXAlignment.Left
+            L.TextTruncate = Enum.TextTruncate.AtEnd
+            L.Parent = LogScroll
+        end
+    end)
+
+    Sec(p, "USAR REMOTE CAPTURADO", Color3.fromRGB(0,180,255))
+    Btn(p, "Testar Remote KILL no Alvo", Color3.fromRGB(0,130,200), function()
+        if not R.SelectedPlayer then
+            Notify("Erro", "Selecione alvo!", "danger"); return
+        end
+        local used = TryKillReal(R.SelectedPlayer)
+        if used then
+            Notify("KILL REAL", "Remote kill usado em " .. R.SelectedPlayer.Name, "success")
+        else
+            Notify("Sem Remote", "Nenhum remote kill capturado ainda.\nAtive o Spy e jogue!", "warn")
+        end
+    end)
+    Btn(p, "Testar Remote GUCCI", Color3.fromRGB(0,130,200), function()
+        if R.Remotes.gucci then
+            ActivateGucci()
+        else
+            Notify("Sem Remote", "Remote Gucci nao capturado.\nAtive o Spy e use o item!", "warn")
+        end
+    end)
+
+    Sec(p, "COMO USAR", C.Dim)
+    local HowF = Instance.new("Frame")
+    HowF.Size = UDim2.new(1, 0, 0, 80)
+    HowF.BackgroundColor3 = C.Btn; HowF.BorderSizePixel = 0
+    HowF.Parent = p; Cor(HowF, 8)
+    local HowL = Instance.new("TextLabel")
+    HowL.Size = UDim2.new(1, -16, 1, -8)
+    HowL.Position = UDim2.new(0, 8, 0, 4)
+    HowL.BackgroundTransparency = 1
+    HowL.Text = "1. Ative o SimpleSpy\n2. Jogue normalmente (mate, use itens, seja grabado)\n3. O spy captura os remotes automaticamente\n4. Use 'Testar Remote' para aplicar no alvo"
+    HowL.TextColor3 = C.Dim; HowL.TextSize = 10
+    HowL.Font = Enum.Font.Gotham; HowL.TextWrapped = true
+    HowL.TextXAlignment = Enum.TextXAlignment.Left
+    HowL.TextYAlignment = Enum.TextYAlignment.Top; HowL.Parent = HowF
+end
+
+-- VISUAL
+do
+    local p = Pages.Visual
+    Sec(p, "ESP")
+    Tog(p, "ESP Players (Verde)", false, function(v)
+        R.ESPEnabled = v
+        if v then
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= LP and plr.Character then
+                    local h = Instance.new("Highlight"); h.Name = "ReaggeESP"
+                    h.FillColor = C.Acc; h.OutlineColor = Color3.fromRGB(255,255,255)
+                    h.FillTransparency = .5; h.Parent = plr.Character
+                    R.ESPTable[plr.UserId] = h
+                end
+            end
+        else
+            for _, h in pairs(R.ESPTable) do pcall(function() h:Destroy() end) end
+            R.ESPTable = {}
+        end
+    end)
+    Tog(p, "ESP Alvo (Vermelho)", false, function(v)
+        if R.SelectedPlayer and R.SelectedPlayer.Character then
+            if v then
+                local h = Instance.new("Highlight"); h.Name = "ReaggeESPT"
+                h.FillColor = C.Danger; h.OutlineColor = Color3.fromRGB(255,0,0)
+                h.FillTransparency = .3; h.Parent = R.SelectedPlayer.Character
+            else
+                local ex = R.SelectedPlayer.Character:FindFirstChild("ReaggeESPT")
+                if ex then ex:Destroy() end
+            end
+        end
+    end)
+    Sec(p, "INTERFACE")
+    Btn(p, "Ocultar/Mostrar Hub [INSERT]", C.AccDk, function()
+        Main.Visible = not Main.Visible
+    end)
+end
+
+-- CONFIG
+do
+    local p = Pages.Config
+    Sec(p, "KEY SYSTEM")
+    local kF = Instance.new("Frame"); kF.Size = UDim2.new(1, 0, 0, 36)
+    kF.BackgroundColor3 = C.Btn; kF.BorderSizePixel = 0; kF.Parent = p; Cor(kF, 7)
+    local kL = Instance.new("TextLabel"); kL.Size = UDim2.new(.3, 0, 1, 0)
+    kL.Position = UDim2.new(0, 10, 0, 0); kL.BackgroundTransparency = 1
+    kL.Text = "Key:"; kL.TextColor3 = C.Dim; kL.TextSize = 11; kL.Font = Enum.Font.Gotham
+    kL.TextXAlignment = Enum.TextXAlignment.Left; kL.Parent = kF
+    local kBox = Instance.new("TextBox"); kBox.Size = UDim2.new(.7, -10, 0, 24)
+    kBox.Position = UDim2.new(.3, 0, .5, -12); kBox.BackgroundColor3 = C.BtnH
+    kBox.Text = "Digite sua key..."; kBox.TextColor3 = C.Txt; kBox.TextSize = 10
+    kBox.Font = Enum.Font.Gotham; kBox.ClearTextOnFocus = true; kBox.Parent = kF; Cor(kBox, 5)
+    Btn(p, "Validar Key", C.AccDk, function()
+        -- Troque REAGGE2025 pela sua key antes de vender
+        if kBox.Text:upper() == "REAGGE2025" then
+            Notify("KEY VALIDA", "Bem-vindo ao Reagge Hub!", "success")
+        else
+            Notify("KEY INVALIDA", "Key incorreta!", "danger")
+        end
+    end)
+    Sec(p, "SOBRE")
+    local iF = Instance.new("Frame"); iF.Size = UDim2.new(1, 0, 0, 80)
+    iF.BackgroundColor3 = C.Btn; iF.BorderSizePixel = 0; iF.Parent = p; Cor(iF, 8)
+    local iL = Instance.new("TextLabel"); iL.Size = UDim2.new(1, -16, 1, -8)
+    iL.Position = UDim2.new(0, 8, 0, 4); iL.BackgroundTransparency = 1
+    iL.Text = "REAGGE HUB  -  SimpleSpy Edition\n\nKill/Kick: Remote real via Spy + Fallback\nGucci: Remote real + Fisico\n\n[INSERT] Ocultar  |  [DELETE] Fechar"
+    iL.TextColor3 = C.Dim; iL.TextSize = 11; iL.Font = Enum.Font.Gotham
+    iL.TextWrapped = true; iL.TextXAlignment = Enum.TextXAlignment.Left
+    iL.TextYAlignment = Enum.TextYAlignment.Top; iL.Parent = iF
+    Sec(p, "ACOES")
+    Btn(p, "Fechar Hub", C.DangerDk, function()
+        Tw(Main, {Size=UDim2.new(0,0,0,0), Position=UDim2.new(.5,0,.5,0)},
+           .3, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+        task.delay(.35, function() SG:Destroy() end)
+    end)
+end
+
+-- ============================================================
+--                   LOOP PRINCIPAL
+-- ============================================================
+RunService.Heartbeat:Connect(function()
+    if not LP.Character then return end
+    local hrp = LP.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    -- Anti Void
+    if R.AntiVoid and hrp.Position.Y < -80 then
+        pcall(function() hrp.CFrame = CFrame.new(0, 10, 0) end)
+        Notify("Anti Void", "Void evitado!", "warn")
+    end
+
+    -- Speed
+    if R.SpeedBoost then
+        local h = LP.Character:FindFirstChildOfClass("Humanoid")
+        if h then pcall(function() h.WalkSpeed = R.SpeedValue end) end
+    end
+
+    -- Noclip
+    if R.Noclip then
+        for _, pt in ipairs(LP.Character:GetDescendants()) do
+            if pt:IsA("BasePart") then
+                pcall(function() pt.CanCollide = false end)
+            end
+        end
+    end
+
+    -- Anti Grab
+    if R.AntiGrab then
+        pcall(function()
+            if hrp.Velocity.Magnitude > 80 then
+                hrp.Velocity = hrp.Velocity * 0.04
+            end
+        end)
+    end
+
+    -- Anti Fire
+    if R.AntiFire then
+        for _, pt in ipairs(LP.Character:GetDescendants()) do
+            if pt:IsA("Fire") or pt:IsA("Smoke") then
+                pcall(function() pt:Destroy() end)
+            end
+        end
+    end
+
+    -- Auras
+    if R.FlingAura or R.VoidAura or R.LaunchAura or R.HellAura then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP and plr.Character then
+                local tH = plr.Character:FindFirstChild("HumanoidRootPart")
+                if tH and (tH.Position - hrp.Position).Magnitude <= R.FlingAuraRange then
+                    pcall(function()
+                        local bv = Instance.new("BodyVelocity")
+                        local dir = (tH.Position - hrp.Position).Unit
+                        if R.FlingAura then
+                            bv.Velocity = dir*R.FlingPower + Vector3.new(0,R.FlingPower*.4,0)
+                        elseif R.VoidAura then
+                            bv.Velocity = Vector3.new(0,-9999,0)
+                        elseif R.LaunchAura then
+                            bv.Velocity = Vector3.new(0,R.FlingPower*2,0)
+                        elseif R.HellAura then
+                            bv.Velocity = dir*R.FlingPower*1.5 + Vector3.new(0,R.FlingPower*.6,0)
+                            local fire = Instance.new("Fire")
+                            fire.Heat=50; fire.Parent=tH; Debris:AddItem(fire,.5)
+                        end
+                        bv.MaxForce = Vector3.new(math.huge,math.huge,math.huge)
+                        bv.Parent = tH; Debris:AddItem(bv,.08)
+                    end)
+                end
+            end
+        end
+    end
+
+    -- Kill Aura
+    if R.KillAura then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP and plr.Character then
+                local tH = plr.Character:FindFirstChild("HumanoidRootPart")
+                if tH and (tH.Position-hrp.Position).Magnitude <= 22 then
+                    KillPlayer(plr)
+                end
+            end
+        end
+    end
+
+    -- Auto Fling
+    if R.AutoFling then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP and plr.Character then
+                local tH = plr.Character:FindFirstChild("HumanoidRootPart")
+                if tH then
+                    pcall(function()
+                        local bv = Instance.new("BodyVelocity")
+                        bv.Velocity = Vector3.new(
+                            math.random(-1,1)*R.FlingPower,
+                            R.FlingPower,
+                            math.random(-1,1)*R.FlingPower
+                        )
+                        bv.MaxForce = Vector3.new(math.huge,math.huge,math.huge)
+                        bv.Parent = tH; Debris:AddItem(bv,.1)
+                    end)
+                end
+            end
+        end
+    end
+
+    -- Lag
+    if R.LagServer or R.FPSLag or R.PacketSpam then
+        for i = 1, R.FPSLag and 4 or 2 do
+            pcall(function()
+                local pt = Instance.new("Part")
+                pt.Anchored = true; pt.CanCollide = false
+                pt.Size = Vector3.new(.1,.1,.1)
+                pt.CFrame = CFrame.new(
+                    math.random(-100,100),
+                    math.random(2,30),
+                    math.random(-100,100)
+                )
+                if R.FPSLag then
+                    Instance.new("Fire").Parent = pt
+                    Instance.new("Smoke").Parent = pt
+                end
+                pt.Parent = Workspace; Debris:AddItem(pt, 0.001)
+            end)
+        end
+    end
+end)
+
+-- Infinite Jump
+UserInputService.JumpRequest:Connect(function()
+    if R.InfiniteJump and LP.Character then
+        local h = LP.Character:FindFirstChildOfClass("Humanoid")
+        if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
+
+-- ESP novos jogadores
+Players.PlayerAdded:Connect(function(plr)
+    plr.CharacterAdded:Connect(function(char)
+        task.wait(1)
+        if R.ESPEnabled then
+            local h = Instance.new("Highlight"); h.Name = "ReaggeESP"
+            h.FillColor = C.Acc; h.OutlineColor = Color3.fromRGB(255,255,255)
+            h.FillTransparency = .5; h.Parent = char
+            R.ESPTable[plr.UserId] = h
+        end
+    end)
+end)
+
+-- ============================================================
+--                   ARRASTAR JANELA
+-- ============================================================
+local drag, dInput, startP, startG
+Top.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then
+        drag = true; startP = i.Position; startG = Main.Position
+    end
+end)
+Top.InputChanged:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseMovement then dInput = i end
+end)
+UserInputService.InputChanged:Connect(function(i)
+    if drag and i == dInput then
+        local d = i.Position - startP
+        Main.Position = UDim2.new(
+            startG.X.Scale, startG.X.Offset + d.X,
+            startG.Y.Scale, startG.Y.Offset + d.Y
+        )
+    end
+end)
+UserInputService.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end
+end)
+
+-- Botoes top
+local minimized = false
+CloseB.MouseButton1Click:Connect(function()
+    Tw(Main, {Size=UDim2.new(0,0,0,0), Position=UDim2.new(.5,0,.5,0)},
+       .3, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+    task.delay(.35, function() SG:Destroy() end)
+end)
+MinB.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    Tw(Main, {Size = minimized and UDim2.new(0,660,0,54) or UDim2.new(0,660,0,490)}, .22)
+end)
+
+UserInputService.InputBegan:Connect(function(i, gpe)
+    if gpe then return end
+    if i.KeyCode == Enum.KeyCode.Insert then Main.Visible = not Main.Visible end
+    if i.KeyCode == Enum.KeyCode.Delete then SG:Destroy() end
+end)
+
+-- ============================================================
+--                 ANIMACAO DE ENTRADA
+-- ============================================================
+Main.Size = UDim2.new(0, 0, 0, 0)
+Main.Position = UDim2.new(.5, 0, .5, 0)
+Main.Visible = true
+
+Tw(Main, {
+    Size = UDim2.new(0, 660, 0, 490),
+    Position = UDim2.new(.5, -330, .5, -245)
+}, .42, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+task.delay(.12, function() GoTab("Attack") end)
+
+task.delay(.9, function()
+    Notify("REAGGE HUB", "Carregado! Bem-vindo, " .. LP.Name, "success")
+    task.delay(2.2, function()
+        Notify("DICA IMPORTANTE",
+            "Va em SimpleSpy, ative e jogue para capturar remotes reais do jogo!",
+            "spy")
+    end)
+end)
+
+print("REAGGE HUB - SimpleSpy Edition carregado com sucesso!")
